@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Stichzauber</title>
+<style>
+:root{--bg:#140f22;--panel:#241b3b;--text:#f3eeff;--accent:#b388ff;--on:#140f22}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--text);min-height:100vh;padding:12px 12px calc(24px + env(safe-area-inset-bottom))}
+main{max-width:620px;margin:0 auto;display:flex;flex-direction:column;gap:12px}
+h1{text-align:center;font-size:2rem;color:var(--accent);margin-top:8px}
+h2{font-size:1.1rem}
+.panel{background:var(--panel);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:10px}
+input,select,button{font:inherit;border-radius:10px;padding:11px 14px;border:1px solid #ffffff33;background:#00000040;color:var(--text);width:100%}
+select option{background:#222;color:#fff}
+button{background:var(--accent);color:var(--on);font-weight:700;border:0;cursor:pointer}
+button.sec{background:#ffffff1f;color:var(--text)}
+button:disabled{opacity:.35;cursor:default}
+label.check{display:flex;gap:10px;align-items:center}
+label.check input{width:22px;height:22px;flex:none}
+small,.dim{opacity:.75}
+.row{display:flex;gap:8px;align-items:center}
+.between{justify-content:space-between}
+.code{font-size:2.6rem;letter-spacing:.3rem;text-align:center;font-weight:800}
+#qr{align-self:center;background:#fff;padding:12px;border-radius:12px;line-height:0}
+table{width:100%;border-collapse:collapse}
+td,th{padding:5px 4px;text-align:center;border-bottom:1px solid #ffffff1a}
+td:first-child,th:first-child{text-align:left}
+tr.turn{background:#ffffff1c}
+.cards{display:flex;flex-wrap:wrap;gap:6px;justify-content:center}
+.card{width:64px;height:94px;flex:none;border-radius:9px;background:#fdfbf5;color:var(--c);border:3px solid var(--c);display:flex;flex-direction:column;align-items:center;justify-content:center;font-weight:800;padding:2px;text-align:center;line-height:1.1}
+.card b{font-size:1.6rem}
+.card span{font-size:1.5rem}
+.card em{font-size:.6rem;font-style:normal;overflow-wrap:anywhere}
+.card.special{background:var(--c);color:#fff}
+button.card{background:#fdfbf5;color:var(--c);width:64px;padding:2px}
+button.card.special{background:var(--c);color:#fff}
+button.card:not(:disabled){transform:translateY(-4px);box-shadow:0 5px 10px #0008}
+button.card:disabled{opacity:.45}
+.slot{display:flex;flex-direction:column;align-items:center;gap:3px;font-size:.75rem;max-width:72px;overflow:hidden}
+.bids{display:grid;grid-template-columns:repeat(auto-fill,minmax(52px,1fr));gap:6px}
+.msg{text-align:center;font-weight:700;color:var(--accent)}
+#toast{position:fixed;left:12px;right:12px;bottom:12px;background:#c0392b;color:#fff;padding:12px;border-radius:10px;text-align:center;display:none;z-index:9}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<div id="toast"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script>
+'use strict';
+/* ---------- Themen: hier kannst du eigene ergänzen ---------- */
+// suits: [Symbol, Name, Kartenfarbe]; high/low: [Symbol, Name, Kartenfarbe]
+const THEMES = {
+  magie:{name:'🔮 Dunkle Magie',bg:'#140f22',panel:'#241b3b',accent:'#b388ff',
+    suits:[['🔥','Feuer','#c0392b'],['💧','Wasser','#1f6fb2'],['🌿','Natur','#2e7d32'],['⚡','Sturm','#a86a00']],
+    high:['🧙','Erzmagier','#5b2a86'],low:['🐸','Fehlzauber','#5f6368']},
+  weltraum:{name:'🚀 Weltraum',bg:'#050b1a',panel:'#101d3a',accent:'#4dd0e1',
+    suits:[['🪐','Planeten','#b9541f'],['☄️','Kometen','#1565c0'],['👽','Aliens','#2e7d32'],['🛰️','Sonden','#8e24aa']],
+    high:['🌟','Supernova','#b26a00'],low:['🕳️','Schwarzes Loch','#263238']},
+  tiefsee:{name:'🐙 Tiefsee',bg:'#032a33',panel:'#07414d',accent:'#64ffda',
+    suits:[['🐠','Fische','#c75000'],['🦀','Krabben','#b71c1c'],['🐚','Muscheln','#6a4c93'],['🌱','Algen','#2e7d32']],
+    high:['🐙','Riesenkrake','#00695c'],low:['🥾','Alter Stiefel','#6d4c41']},
+  western:{name:'🤠 Wilder Westen',bg:'#2b1a10',panel:'#45291a',accent:'#ffb74d',
+    suits:[['🌵','Kakteen','#2e7d32'],['🐎','Pferde','#6d3f1f'],['💰','Gold','#9a6b00'],['🔔','Glocken','#1f5f99']],
+    high:['⭐','Sheriff','#8d1f1f'],low:['🌾','Steppenläufer','#757575']},
+  weihnacht:{name:'🎄 Winterfest',bg:'#0f2a1d',panel:'#183d2b',accent:'#ff8a80',
+    suits:[['🎄','Tannen','#2e7d32'],['🎁','Geschenke','#c62828'],['❄️','Flocken','#1565c0'],['🍪','Plätzchen','#8d5524']],
+    high:['🎅','Weihnachtsmann','#a31515'],low:['🧦','Alte Socke','#607d8b']},
+  schlicht:{name:'⬜ Schlicht',bg:'#1c1c1e',panel:'#2c2c2e',accent:'#e5e5ea',
+    suits:[['●','Rot','#c62828'],['▲','Blau','#1565c0'],['■','Grün','#2e7d32'],['◆','Gelb','#9a6b00']],
+    high:['♛','Ass','#111111'],low:['○','Niete','#8e8e93']}
+};
+
+/* ---------- Hilfen ---------- */
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const store = {
+  get(k){try{return JSON.parse(localStorage.getItem('sz_'+k))}catch(e){return null}},
+  set(k,v){try{localStorage.setItem('sz_'+k,JSON.stringify(v))}catch(e){}},
+  del(k){try{localStorage.removeItem('sz_'+k)}catch(e){}}
+};
+function toast(t){const e=$('toast');e.textContent=t;e.style.display='block';clearTimeout(e._t);e._t=setTimeout(()=>e.style.display='none',3500)}
+const PREFIX='stichzauber-v1-';
+const myId = store.get('id') || Math.random().toString(36).slice(2)+Date.now().toString(36);
+store.set('id',myId);
+
+/* ---------- Spielregeln (laufen nur beim Gastgeber) ---------- */
+// Karte: {s:0-3, v:1-13} | {s:'H'|'L', v:Nummer}
+const Rules = {
+  deck(){const d=[];for(let s=0;s<4;s++)for(let v=1;v<=13;v++)d.push({s,v});for(let i=0;i<4;i++)d.push({s:'H',v:i},{s:'L',v:i});return d},
+  shuffle(a){for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a},
+  leadSuit(trick){for(const p of trick){if(p.c.s==='H')return null;if(p.c.s!=='L')return p.c.s}return null},
+  legal(hand,trick){const l=Rules.leadSuit(trick);const must=l!==null&&hand.some(c=>c.s===l);return hand.map(c=>!must||c.s===l||c.s==='H'||c.s==='L')},
+  winner(trick,trump){
+    const h=trick.find(p=>p.c.s==='H');if(h)return h.p;
+    let best=null;const lead=Rules.leadSuit(trick);
+    for(const p of trick){if(p.c.s==='L')continue;
+      const rank=(p.c.s===trump?200:p.c.s===lead?100:0)+p.c.v;
+      if(!best||rank>best.rank)best={p:p.p,rank}}
+    return best?best.p:trick[0].p;
+  },
+  forbiddenBid(g){
+    if(!g.opts.hook||g.bids.filter(b=>b===null).length!==1)return null;
+    const x=g.round-g.bids.reduce((a,b)=>a+(b||0),0);return x>=0?x:null;
+  },
+  points(bid,got){return bid===got?20+10*got:-10*Math.abs(bid-got)},
+  start(g){
+    const n=g.players.length;g.maxRounds=60/n;g.round=0;g.history=[];
+    g.scores=Array(n).fill(0);g.dealer=Math.floor(Math.random()*n);Rules.deal(g);
+  },
+  deal(g){
+    const n=g.players.length;g.round++;g.dealer=(g.dealer+1)%n;
+    const d=Rules.shuffle(Rules.deck());
+    g.hands=g.players.map(()=>d.splice(0,g.round).sort((a,b)=>String(a.s).localeCompare(String(b.s))||a.v-b.v));
+    g.trumpCard=d.length?d[0]:null;
+    g.trump=g.trumpCard&&typeof g.trumpCard.s==='number'?g.trumpCard.s:null;
+    g.bids=Array(n).fill(null);g.got=Array(n).fill(0);g.trick=[];g.winner=null;
+    if(g.trumpCard&&g.trumpCard.s==='H'){g.phase='trump';g.turn=g.dealer}
+    else{g.phase='bid';g.turn=(g.dealer+1)%n}
+  },
+  // Gibt true zurück, wenn der Zug gültig war
+  act(g,p,a){
+    const n=g.players.length;
+    if(p!==g.turn)return false;
+    if(g.phase==='trump'&&a.type==='trump'&&[0,1,2,3].includes(a.suit)){g.trump=a.suit;g.phase='bid';g.turn=(g.dealer+1)%n;return true}
+    if(g.phase==='bid'&&a.type==='bid'){
+      if(!Number.isInteger(a.n)||a.n<0||a.n>g.round||a.n===Rules.forbiddenBid(g))return false;
+      g.bids[p]=a.n;g.turn=(p+1)%n;
+      if(g.bids.every(b=>b!==null)){g.phase='play';g.turn=(g.dealer+1)%n}
+      return true;
+    }
+    if(g.phase==='play'&&a.type==='play'){
+      const hand=g.hands[p];if(!hand[a.i]||!Rules.legal(hand,g.trick)[a.i])return false;
+      g.trick.push({p,c:hand.splice(a.i,1)[0]});
+      if(g.trick.length===n){g.winner=Rules.winner(g.trick,g.trump);g.got[g.winner]++;g.phase='trickEnd';g.turn=-1}
+      else g.turn=(p+1)%n;
+      return true;
+    }
+    return false;
+  },
+  endTrick(g){
+    g.trick=[];
+    if(g.hands[0].length){g.phase='play';g.turn=g.winner;g.winner=null;return}
+    const pts=g.players.map((_,i)=>Rules.points(g.bids[i],g.got[i]));
+    pts.forEach((x,i)=>g.scores[i]+=x);
+    g.history.push({bids:[...g.bids],got:[...g.got],pts});
+    g.phase=g.round>=g.maxRounds?'over':'roundEnd';g.turn=-1;
+  },
+  // automatischer Zug für abwesende Spieler
+  auto(g){
+    if(g.phase==='trump')return {type:'trump',suit:Math.floor(Math.random()*4)};
+    if(g.phase==='bid')return {type:'bid',n:Rules.forbiddenBid(g)===0?1:0};
+    if(g.phase==='play')return {type:'play',i:Rules.legal(g.hands[g.turn],g.trick).indexOf(true)};
+  }
+};
+
+/* ---------- Netzwerk: Der Gastgeber ist der "Server" ---------- */
+let peer=null, isHost=false, code=null, game=null, view=null, hostConn=null, conns={}, myName=store.get('name')||'', leaving=false, timer=null;
+
+function viewFor(i){
+  const g=game, v={code,opts:g.opts,phase:g.phase,me:i,
+    players:g.players.map((p,j)=>({name:p.name,online:j===0||!!(conns[p.id]&&conns[p.id].open)}))};
+  if(g.phase==='lobby')return v;
+  for(const k of ['round','maxRounds','dealer','turn','trump','trumpCard','bids','got','trick','winner','scores','history'])v[k]=g[k];
+  v.hand=g.hands[i];
+  v.legal=g.phase==='play'&&g.turn===i?Rules.legal(g.hands[i],g.trick):g.hands[i].map(()=>false);
+  v.forbidden=g.phase==='bid'&&g.turn===i?Rules.forbiddenBid(g):null;
+  return v;
+}
+function sync(){
+  store.set('host',{code,game,at:Date.now()});
+  game.players.forEach((p,i)=>{const c=conns[p.id];if(c&&c.open)c.send({type:'state',view:viewFor(i)})});
+  view=viewFor(0);render();
+  clearTimeout(timer);
+  if(game.phase==='trickEnd')timer=setTimeout(()=>{Rules.endTrick(game);sync()},2200);
+}
+function handle(i,a){
+  if(a.type==='next'){ if(i===0&&game.phase==='roundEnd'){Rules.deal(game);sync()} return }
+  if(Rules.act(game,i,a))sync();
+}
+function onGuest(c){
+  let pid=null;
+  c.on('data',m=>{
+    if(!m||typeof m!=='object')return;
+    if(m.type==='join'){
+      if(typeof m.id!=='string'||m.id===myId)return c.send({type:'error',text:'Du bist in diesem Browser schon Gastgeber.'});
+      let p=game.players.find(p=>p.id===m.id);
+      if(!p){
+        if(game.phase!=='lobby')return c.send({type:'error',text:'Das Spiel läuft bereits.'});
+        if(game.players.length>=6)return c.send({type:'error',text:'Die Lobby ist voll (max. 6).'});
+        let name=String(m.name||'Gast').slice(0,16);
+        while(game.players.some(x=>x.name===name))name+=' 2';
+        game.players.push(p={id:m.id,name});
+      }
+      pid=p.id;conns[pid]=c;sync();
+    } else if(m.type==='leave'){
+      if(game.phase==='lobby')game.players=game.players.filter(p=>p.id!==pid);
+      delete conns[pid];sync();
+    } else {
+      const i=game.players.findIndex(p=>p.id===pid);
+      if(i>0&&m.type!=='next')handle(i,m);
+    }
+  });
+  c.on('close',()=>{if(conns[pid]===c){delete conns[pid];sync()}});
+}
+function newPeer(id){
+  const o=window.PEER_OPTIONS||{};
+  return id?new Peer(id,o):new Peer(o);
+}
+function host(saved,opts,tries=0){
+  isHost=true;leaving=false;
+  code=saved?saved.code:String(Math.floor(10000+Math.random()*90000));
+  peer=newPeer(PREFIX+code);
+  peer.on('open',()=>{
+    game=saved?saved.game:{phase:'lobby',opts,players:[{id:myId,name:myName}]};
+    history.replaceState(null,'',location.pathname);sync();
+  });
+  peer.on('connection',onGuest);
+  peer.on('disconnected',()=>{if(!leaving&&!peer.destroyed)setTimeout(()=>{if(!peer.destroyed)peer.reconnect()},1500)});
+  peer.on('error',e=>{
+    if(e.type==='unavailable-id'&&tries<8){peer.destroy();setTimeout(()=>host(saved,opts,tries+1),saved?3000:100)}
+    else if(!game){toast('Keine Verbindung: '+e.type);peer.destroy();home()}
+  });
+}
+function join(c,tries=0){
+  isHost=false;leaving=false;code=c;view=null;
+  $('app').innerHTML='<h1>Stichzauber</h1><div class="panel"><p class="msg">Verbinde mit Lobby '+esc(c)+' …</p><button class="sec" onclick="quit()">Abbrechen</button></div>';
+  if(peer)peer.destroy();
+  const p=peer=newPeer();
+  const retry=()=>{
+    if(leaving||p!==peer)return;
+    if(tries>=10){toast('Lobby nicht erreichbar. Code prüfen; der Gastgeber muss die Seite offen haben.');return quit()}
+    setTimeout(()=>{if(!leaving&&p===peer)join(c,tries+1)},2500);
+  };
+  p.on('open',()=>{
+    hostConn=p.connect(PREFIX+c,{reliable:true});
+    hostConn.on('open',()=>{tries=0;hostConn.send({type:'join',id:myId,name:myName});store.set('guest',{code:c,at:Date.now()})});
+    hostConn.on('data',m=>{
+      if(m.type==='state'){view=m.view;render()}
+      else if(m.type==='error'){toast(m.text);quit()}
+    });
+    hostConn.on('close',()=>{if(leaving||p!==peer)return;toast('Verbindung verloren, verbinde neu …');retry()});
+  });
+  p.on('error',retry);
+}
+function send(a){
+  if(isHost)handle(0,a);
+  else if(hostConn&&hostConn.open)hostConn.send(a);
+  else toast('Keine Verbindung');
+}
+function quit(){
+  if(isHost&&game&&game.phase!=='lobby'&&game.phase!=='over'&&!confirm('Das Spiel wird für alle beendet. Wirklich?'))return;
+  leaving=true;clearTimeout(timer);
+  if(!isHost&&hostConn&&hostConn.open)hostConn.send({type:'leave'});
+  store.del(isHost?'host':'guest');
+  const p=peer;setTimeout(()=>p&&p.destroy(),200);
+  peer=hostConn=game=view=null;conns={};home();
+}
+
+/* ---------- Oberfläche ---------- */
+function applyTheme(k){
+  const t=THEMES[k]||THEMES.magie, s=document.documentElement.style;
+  s.setProperty('--bg',t.bg);s.setProperty('--panel',t.panel);s.setProperty('--accent',t.accent);return t;
+}
+function takeName(){
+  myName=$('name').value.trim().slice(0,16);
+  if(!myName){toast('Gib zuerst deinen Namen ein.');return false}
+  store.set('name',myName);return true;
+}
+function home(){
+  applyTheme('magie');
+  const q=(new URLSearchParams(location.search).get('code')||'').replace(/\D/g,'').slice(0,5);
+  const sh=store.get('host'), fresh=sh&&Date.now()-sh.at<6*3600e3;
+  $('app').innerHTML=`<h1>✨ Stichzauber</h1>
+  <p class="dim" style="text-align:center">Sag deine Stiche an – und triff genau.</p>
+  <div class="panel"><input id="name" maxlength="16" placeholder="Dein Name" value="${esc(myName)}"></div>
+  ${fresh?'<button id="resume">Mein Spiel '+esc(sh.code)+' fortsetzen</button>':''}
+  <div class="panel"><h2>Lobby beitreten</h2>
+    <input id="code" inputmode="numeric" maxlength="5" placeholder="5-stelliger Code" value="${q}">
+    <button id="joinBtn">Beitreten</button></div>
+  <div class="panel"><h2>Neue Lobby</h2>
+    <label>Themenwelt<select id="theme">${Object.entries(THEMES).map(([k,t])=>`<option value="${k}">${t.name}</option>`).join('')}</select></label>
+    <label class="check"><input type="checkbox" id="hook"><span>Ansagen dürfen nicht aufgehen<br><small>Die letzte Ansage darf die Summe nicht auf die Stichzahl bringen.</small></span></label>
+    <button id="createBtn">Lobby erstellen</button></div>
+  <details class="panel"><summary>Spielregeln</summary><p>3–6 Spieler. In Runde 1 bekommt jeder 1 Karte, dann 2 usw. Die nächste Karte im Stapel bestimmt die Trumpffarbe (höchste Sonderkarte: der Geber wählt; niedrigste: kein Trumpf). Jeder sagt an, wie viele Stiche er macht. Die angespielte Farbe muss bedient werden, Sonderkarten gehen immer. Die erste höchste Sonderkarte gewinnt, sonst der höchste Trumpf, sonst die höchste Karte der angespielten Farbe. Niedrigste Sonderkarten verlieren, außer es liegen nur solche. Richtig angesagt: 20 + 10 je Stich. Daneben: −10 je Stich Abweichung.</p></details>`;
+  $('theme').onchange=e=>applyTheme(e.target.value);
+  $('createBtn').onclick=()=>{if(!takeName())return;const o={theme:$('theme').value,hook:$('hook').checked};$('createBtn').disabled=true;host(null,o)};
+  $('joinBtn').onclick=()=>{if(!takeName())return;const c=$('code').value.trim();if(!/^\d{5}$/.test(c))return toast('Der Code hat 5 Ziffern.');join(c)};
+  if(fresh)$('resume').onclick=()=>{myName=sh.game.players[0].name;$('resume').disabled=true;host(sh)};
+}
+function card(c,T,attrs){
+  const d=c.s==='H'?T.high:c.s==='L'?T.low:T.suits[c.s];
+  const inner=typeof c.s==='number'?`<b>${c.v}</b><span>${d[0]}</span>`:`<span>${d[0]}</span><em>${d[1]}</em>`;
+  const cls='card'+(typeof c.s==='number'?'':' special'), label=typeof c.s==='number'?d[1]+' '+c.v:d[1];
+  const tag=attrs!==undefined?'button':'div';
+  return `<${tag} class="${cls}" style="--c:${d[2]}" aria-label="${label}" ${attrs||''}>${inner}</${tag}>`;
+}
+function lobby(v,T){
+  const url=location.origin+location.pathname+'?code='+v.code;
+  $('app').innerHTML=`<h1>Lobby</h1><div class="panel"><div class="code">${v.code}</div><div id="qr"></div>
+  <button class="sec" id="share">Einladungslink kopieren</button></div>
+  ${isHost?`<div class="panel"><label>Themenwelt<select id="theme">${Object.entries(THEMES).map(([k,t])=>`<option value="${k}" ${k===v.opts.theme?'selected':''}>${t.name}</option>`).join('')}</select></label>
+   <label class="check"><input type="checkbox" id="hook" ${v.opts.hook?'checked':''}><span>Ansagen dürfen nicht aufgehen</span></label></div>`
+   :`<div class="panel"><p>${T.name}</p><p>Ansagen dürfen ${v.opts.hook?'<b>nicht</b> ':''}aufgehen</p></div>`}
+  <div class="panel"><h2>Spieler (${v.players.length}/6)</h2>${v.players.map((p,i)=>`<p>${i===0?'👑 ':''}${esc(p.name)}${i===v.me?' (du)':''}${p.online?'':' 💤'}</p>`).join('')}</div>
+  ${isHost?`<button id="start" ${v.players.length<3?'disabled':''}>${v.players.length<3?'Mindestens 3 Spieler nötig':'Spiel starten'}</button>`:'<p class="msg">Warte auf den Gastgeber …</p>'}
+  <button class="sec" onclick="quit()">Lobby verlassen</button>`;
+  new QRCode($('qr'),{text:url,width:180,height:180});
+  $('share').onclick=()=>navigator.clipboard?navigator.clipboard.writeText(url).then(()=>toast('Link kopiert'),()=>prompt('Link:',url)):prompt('Link:',url);
+  if(isHost){
+    $('theme').onchange=e=>{game.opts.theme=e.target.value;sync()};
+    $('hook').onchange=e=>{game.opts.hook=e.target.checked;sync()};
+    $('start').onclick=()=>{
+      // Spieler ohne Verbindung fliegen vor dem Start raus
+      game.players=game.players.filter((p,i)=>i===0||(conns[p.id]&&conns[p.id].open));
+      if(game.players.length>=3)Rules.start(game);sync();
+    };
+  }
+}
+function render(){
+  const v=view;if(!v)return;
+  const T=applyTheme(v.opts.theme);
+  if(v.phase==='lobby')return lobby(v,T);
+  const N=i=>esc(v.players[i].name), mine=v.turn===v.me, done=v.phase==='roundEnd'||v.phase==='over';
+  let h=`<div class="row between"><b>Runde ${v.round}/${v.maxRounds}</b><span class="dim">Code ${v.code}</span></div>
+  <div class="panel"><table><tr><th>Spieler</th><th>Ansage</th><th>Stiche</th>${done?'<th>Runde</th>':''}<th>Punkte</th></tr>
+  ${v.players.map((p,i)=>`<tr class="${v.turn===i?'turn':''}"><td>${N(i)}${i===v.dealer?' 🃏':''}${p.online?'':' 💤'}</td><td>${v.bids[i]??'–'}</td><td>${v.got[i]}</td>${done?`<td>${v.history.at(-1).pts[i]>0?'+':''}${v.history.at(-1).pts[i]}</td>`:''}<td><b>${v.scores[i]}</b></td></tr>`).join('')}</table></div>`;
+  if(done){
+    if(v.phase==='over'){
+      const max=Math.max(...v.scores);
+      h+=`<h1>🏆 ${v.players.map((p,i)=>v.scores[i]===max?N(i):null).filter(Boolean).join(' & ')}</h1>`;
+      if(isHost)h+='<button id="again">Zurück zur Lobby</button>';
+    } else h+=isHost?'<button id="next">Nächste Runde</button>':'<p class="msg">Der Gastgeber startet die nächste Runde …</p>';
+  } else {
+    const trumpText=v.trump===null?(v.phase==='trump'?'wird gewählt':'keiner'):T.suits[v.trump][0]+' '+T.suits[v.trump][1];
+    h+=`<div class="panel"><div class="row between"><div>Trumpf: <b>${trumpText}</b></div>${v.trumpCard?card(v.trumpCard,T):''}</div>
+    <div class="cards">${v.trick.map(t=>`<div class="slot">${card(t.c,T)}<span>${N(t.p)}</span></div>`).join('')}</div></div>`;
+    let msg = v.phase==='trickEnd'?N(v.winner)+' gewinnt den Stich!'
+      : mine?(v.phase==='bid'?'Wie viele Stiche machst du?':v.phase==='trump'?'Wähle die Trumpffarbe':'Du bist dran!')
+      : N(v.turn)+(v.phase==='bid'?' sagt an …':v.phase==='trump'?' wählt Trumpf …':' ist dran …');
+    h+=`<p class="msg">${msg}</p>`;
+    if(mine&&v.phase==='trump')h+=`<div class="bids">${T.suits.map((s,i)=>`<button data-trump="${i}">${s[0]}</button>`).join('')}</div>`;
+    if(mine&&v.phase==='bid')h+=`<div class="bids">${Array.from({length:v.round+1},(_,n)=>`<button data-bid="${n}" ${n===v.forbidden?'disabled':''}>${n}</button>`).join('')}</div>`;
+    h+=`<div class="cards">${v.hand.map((c,i)=>card(c,T,`data-card="${i}" ${mine&&v.phase==='play'&&!v.legal[i]?'disabled':''}`)).join('')}</div>`;
+    if(isHost&&v.turn>0&&!v.players[v.turn].online)h+=`<button class="sec" id="auto">Für ${N(v.turn)} ziehen (nicht verbunden)</button>`;
+  }
+  h+=`<button class="sec" onclick="quit()">${isHost?'Spiel beenden':'Verlassen'}</button>`;
+  $('app').innerHTML=h;
+  document.querySelectorAll('[data-bid]').forEach(b=>b.onclick=()=>send({type:'bid',n:+b.dataset.bid}));
+  document.querySelectorAll('[data-trump]').forEach(b=>b.onclick=()=>send({type:'trump',suit:+b.dataset.trump}));
+  document.querySelectorAll('[data-card]').forEach(b=>b.onclick=()=>{if(v.phase==='play'&&v.turn===v.me)send({type:'play',i:+b.dataset.card})});
+  if($('next'))$('next').onclick=()=>send({type:'next'});
+  if($('again'))$('again').onclick=()=>{game={phase:'lobby',opts:game.opts,players:game.players};sync()};
+  if($('auto'))$('auto').onclick=()=>handle(game.turn,Rules.auto(game));
+}
+
+// nach Neuladen als Gast automatisch zurück ins Spiel
+(function(){
+  home();
+  const g=store.get('guest'), q=new URLSearchParams(location.search).get('code');
+  if(g&&myName&&Date.now()-g.at<6*3600e3&&(!q||q===g.code))join(g.code);
+})();
+</script>
+</body>
+</html>
